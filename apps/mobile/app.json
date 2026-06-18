@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "Pharmacy PMS",
+    "slug": "pharmacy-pms",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "pharmacy",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": { "supportsTablet": true, "bundleIdentifier": "ug.pharmacy.pms" },
+    "android": { "package": "ug.pharmacy.pms" }
+  }
+}

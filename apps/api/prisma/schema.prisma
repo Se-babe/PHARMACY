@@ -1,0 +1,846 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  ADMIN
+  PHARMACIST
+  TECHNICIAN
+  CASHIER
+  PROCUREMENT
+  MANAGER
+}
+
+enum ScheduleClass {
+  NONE
+  SCHEDULE_I
+  SCHEDULE_II
+  SCHEDULE_III
+  SCHEDULE_IV
+  SCHEDULE_V
+}
+
+enum StorageCondition {
+  AMBIENT
+  REFRIGERATED
+  FROZEN
+  CONTROLLED
+}
+
+enum PrescriptionStatus {
+  PENDING
+  PARTIAL
+  DISPENSED
+  ON_HOLD
+  CANCELLED
+  EXPIRED
+}
+
+enum POStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  SENT
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  PENDING_MATCH
+  MATCHED
+  APPROVED
+  PAID
+  DISPUTED
+}
+
+enum ClaimStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  PARTIALLY_APPROVED
+  REJECTED
+  SETTLED
+  BANKED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  MTN_MOMO
+  AIRTEL_MONEY
+  CREDIT_ACCOUNT
+  INSURANCE
+}
+
+enum SaleStatus {
+  COMPLETED
+  PARTIAL
+  REFUNDED
+  VOIDED
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  DISPENSE
+  RECEIVE
+  APPROVE
+  REJECT
+  LOGIN
+  LOGOUT
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum RecallStatus {
+  ACTIVE
+  RESOLVED
+  EXPIRED
+}
+
+// ─── Core: Branch & Staff ────────────────────────────────────────────────────
+
+model Branch {
+  id        String   @id @default(cuid())
+  name      String
+  code      String   @unique
+  address   String?
+  phone     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  staff         Staff[]
+  stockLocations StockLocation[]
+  sales         Sale[]
+  purchaseOrders PurchaseOrder[]
+
+  @@map("branches")
+}
+
+model Staff {
+  id                   String    @id @default(cuid())
+  fullName             String
+  email                String    @unique
+  passwordHash         String
+  role                 UserRole
+  registrationNumber   String?
+  registrationExpiry   DateTime?
+  phone                String?
+  branchId             String?
+  isActive             Boolean   @default(true)
+  hiredDate            DateTime  @default(now())
+  mfaEnabled           Boolean   @default(false)
+  failedLoginAttempts  Int       @default(0)
+  lockedUntil          DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+  deletedAt            DateTime?
+  createdBy            String?
+
+  branch               Branch?   @relation(fields: [branchId], references: [id])
+  auditLogs            AuditLog[]
+  dispenseEvents       DispenseEvent[]
+  purchaseOrdersRaised PurchaseOrder[] @relation("PORaisedBy")
+  purchaseOrdersApproved PurchaseOrder[] @relation("POApprovedBy")
+  controlledDrugLogs   ControlledDrugLog[]
+  leaveRequests        LeaveRequest[]
+  shifts               Shift[]
+  trainingRecords      TrainingRecord[]
+
+  @@map("staff")
+}
+
+// ─── Module 01: Inventory & Stock ────────────────────────────────────────────
+
+model ProductCategory {
+  id        String    @id @default(cuid())
+  name      String    @unique
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  products  Product[]
+
+  @@map("product_categories")
+}
+
+model Supplier {
+  id              String    @id @default(cuid())
+  name            String
+  contactPerson   String?
+  email           String?
+  phone           String?
+  address         String?
+  leadTimeDays    Int       @default(7)
+  creditTermsDays Int       @default(30)
+  performanceScore Float    @default(5.0)
+  isPreferred     Boolean   @default(false)
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  products        Product[]
+  stockBatches    StockBatch[]
+  purchaseOrders  PurchaseOrder[]
+  invoices        Invoice[]
+  supplierQuotes  SupplierQuote[]
+
+  @@map("suppliers")
+}
+
+model Product {
+  id                  String           @id @default(cuid())
+  name                String
+  genericName         String?
+  sku                 String           @unique
+  barcode             String?
+  categoryId          String?
+  supplierId          String?
+  unitOfMeasure       String           @default("unit")
+  reorderLevel        Int              @default(10)
+  reorderQuantity     Int              @default(50)
+  sellingPrice        Decimal          @db.Decimal(12, 2)
+  requiresPrescription Boolean         @default(false)
+  scheduleClass       ScheduleClass    @default(NONE)
+  storageCondition    StorageCondition @default(AMBIENT)
+  isActive            Boolean          @default(true)
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+  deletedAt           DateTime?
+  createdBy           String?
+
+  category            ProductCategory? @relation(fields: [categoryId], references: [id])
+  supplier            Supplier?        @relation(fields: [supplierId], references: [id])
+  genericEquivalents  GenericEquivalence[] @relation("BrandProduct")
+  equivalentGenerics  GenericEquivalence[] @relation("GenericProduct")
+  stockBatches        StockBatch[]
+  stockMovements      StockMovement[]
+  dispenseEvents      DispenseEvent[]
+  saleItems           SaleItem[]
+  poItems             PurchaseOrderItem[]
+  drugInteractions    DrugInteraction[] @relation("DrugA")
+  drugInteractionsB   DrugInteraction[] @relation("DrugB")
+  recallItems         RecallItem[]
+
+  @@map("products")
+}
+
+model GenericEquivalence {
+  id              String  @id @default(cuid())
+  brandProductId  String
+  genericProductId String
+
+  brandProduct    Product @relation("BrandProduct", fields: [brandProductId], references: [id])
+  genericProduct  Product @relation("GenericProduct", fields: [genericProductId], references: [id])
+
+  @@unique([brandProductId, genericProductId])
+  @@map("generic_equivalences")
+}
+
+model StockLocation {
+  id        String   @id @default(cuid())
+  name      String
+  branchId  String
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  branch    Branch   @relation(fields: [branchId], references: [id])
+  batches   StockBatch[]
+
+  @@map("stock_locations")
+}
+
+model StockBatch {
+  id                String    @id @default(cuid())
+  productId         String
+  supplierId        String?
+  locationId        String?
+  batchNumber       String
+  expiryDate        DateTime
+  quantityReceived  Int
+  quantityRemaining Int
+  costPrice         Decimal   @db.Decimal(12, 2)
+  receivedDate      DateTime  @default(now())
+  grnId             String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  product           Product   @relation(fields: [productId], references: [id])
+  supplier          Supplier? @relation(fields: [supplierId], references: [id])
+  location          StockLocation? @relation(fields: [locationId], references: [id])
+  grn               GoodsReceivedNote? @relation(fields: [grnId], references: [id])
+  stockMovements    StockMovement[]
+  dispenseEvents    DispenseEvent[]
+  coldChainLogs     ColdChainLog[]
+  recallItems       RecallItem[]
+
+  @@index([productId, expiryDate])
+  @@index([expiryDate])
+  @@map("stock_batches")
+}
+
+model StockMovement {
+  id          String   @id @default(cuid())
+  productId   String
+  batchId     String?
+  quantity    Int
+  movementType String  // IN, OUT, ADJUSTMENT, WASTAGE, TRANSFER
+  reason      String?
+  referenceId String?
+  referenceType String?
+  userId      String?
+  createdAt   DateTime @default(now())
+
+  product     Product    @relation(fields: [productId], references: [id])
+  batch       StockBatch? @relation(fields: [batchId], references: [id])
+
+  @@index([productId, createdAt])
+  @@map("stock_movements")
+}
+
+model ColdChainLog {
+  id           String   @id @default(cuid())
+  batchId      String
+  temperature  Decimal  @db.Decimal(5, 2)
+  recordedAt   DateTime @default(now())
+  recordedBy   String?
+  isWithinRange Boolean @default(true)
+  notes        String?
+
+  batch        StockBatch @relation(fields: [batchId], references: [id])
+
+  @@map("cold_chain_logs")
+}
+
+model StockTake {
+  id          String   @id @default(cuid())
+  branchId    String?
+  status      String   @default("IN_PROGRESS")
+  startedAt   DateTime @default(now())
+  completedAt DateTime?
+  conductedBy String?
+  notes       String?
+
+  items       StockTakeItem[]
+
+  @@map("stock_takes")
+}
+
+model StockTakeItem {
+  id              String @id @default(cuid())
+  stockTakeId     String
+  productId       String
+  systemQuantity  Int
+  physicalQuantity Int?
+  variance        Int?
+
+  stockTake       StockTake @relation(fields: [stockTakeId], references: [id])
+
+  @@map("stock_take_items")
+}
+
+// ─── Module 03: Patient Records ──────────────────────────────────────────────
+
+model Patient {
+  id                String    @id @default(cuid())
+  fullName          String
+  dateOfBirth       DateTime?
+  sex               String?
+  phoneNumber       String?
+  email             String?
+  insuranceId       String?
+  nhifNumber        String?
+  chronicConditions String[]  @default([])
+  knownAllergies    String[]  @default([])
+  nextOfKinName     String?
+  nextOfKinPhone    String?
+  consentDate       DateTime?
+  consentMethod     String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  deletedAt         DateTime?
+  createdBy         String?
+
+  prescriptions     Prescription[]
+  labResults        LabResult[]
+  adherenceRecords  AdherenceRecord[]
+  refillReminders   RefillReminder[]
+
+  @@index([phoneNumber])
+  @@index([nhifNumber])
+  @@map("patients")
+}
+
+model Prescriber {
+  id        String   @id @default(cuid())
+  fullName  String
+  licenseNo String?
+  facility  String?
+  phone     String?
+  createdAt DateTime @default(now())
+
+  prescriptions Prescription[]
+
+  @@map("prescribers")
+}
+
+model Prescription {
+  id            String             @id @default(cuid())
+  patientId     String
+  prescriberId  String?
+  receivedDate  DateTime           @default(now())
+  validUntil    DateTime?
+  status        PrescriptionStatus @default(PENDING)
+  isControlled  Boolean            @default(false)
+  diagnosis     String?
+  notes         String?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  patient       Patient            @relation(fields: [patientId], references: [id])
+  prescriber    Prescriber?        @relation(fields: [prescriberId], references: [id])
+  items         PrescriptionItem[]
+  dispenseEvents DispenseEvent[]
+  sales         Sale[]
+
+  @@map("prescriptions")
+}
+
+model PrescriptionItem {
+  id              String  @id @default(cuid())
+  prescriptionId  String
+  productId       String?
+  drugName        String
+  dosage          String?
+  frequency       String?
+  duration        String?
+  quantityOrdered Int
+  quantityDispensed Int   @default(0)
+  instructions    String?
+
+  prescription    Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+
+  @@map("prescription_items")
+}
+
+model LabResult {
+  id          String   @id @default(cuid())
+  patientId   String
+  testName    String
+  value       String
+  unit        String?
+  recordedAt  DateTime @default(now())
+  notes       String?
+
+  patient     Patient  @relation(fields: [patientId], references: [id])
+
+  @@map("lab_results")
+}
+
+model AdherenceRecord {
+  id              String   @id @default(cuid())
+  patientId       String
+  productId       String?
+  expectedDate    DateTime
+  collectedDate   DateTime?
+  isAdherent      Boolean  @default(false)
+  notes           String?
+
+  patient         Patient  @relation(fields: [patientId], references: [id])
+
+  @@map("adherence_records")
+}
+
+model RefillReminder {
+  id          String   @id @default(cuid())
+  patientId   String
+  productName String
+  dueDate     DateTime
+  sentAt      DateTime?
+  channel     String   @default("SMS")
+  status      String   @default("PENDING")
+
+  patient     Patient  @relation(fields: [patientId], references: [id])
+
+  @@map("refill_reminders")
+}
+
+model DrugInteraction {
+  id          String @id @default(cuid())
+  drugAId     String
+  drugBId     String
+  severity    String // MILD, MODERATE, SEVERE
+  description String
+
+  drugA       Product @relation("DrugA", fields: [drugAId], references: [id])
+  drugB       Product @relation("DrugB", fields: [drugBId], references: [id])
+
+  @@map("drug_interactions")
+}
+
+// ─── Module 02: Dispensing & POS ─────────────────────────────────────────────
+
+model Sale {
+  id              String        @id @default(cuid())
+  saleNumber      String        @unique
+  branchId        String?
+  patientId       String?
+  prescriptionId  String?
+  cashierId       String?
+  subtotal        Decimal       @db.Decimal(12, 2)
+  discount        Decimal       @default(0) @db.Decimal(12, 2)
+  vatAmount       Decimal       @default(0) @db.Decimal(12, 2)
+  total           Decimal       @db.Decimal(12, 2)
+  paymentMethod   PaymentMethod
+  status          SaleStatus    @default(COMPLETED)
+  isOtc           Boolean       @default(false)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  branch          Branch?       @relation(fields: [branchId], references: [id])
+  prescription    Prescription? @relation(fields: [prescriptionId], references: [id])
+  items           SaleItem[]
+  payments        Payment[]
+  insuranceClaims InsuranceClaim[]
+
+  @@map("sales")
+}
+
+model SaleItem {
+  id          String  @id @default(cuid())
+  saleId      String
+  productId   String
+  batchId     String?
+  quantity    Int
+  unitPrice   Decimal @db.Decimal(12, 2)
+  totalPrice  Decimal @db.Decimal(12, 2)
+  costPrice   Decimal @db.Decimal(12, 2)
+
+  sale        Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product     Product @relation(fields: [productId], references: [id])
+
+  @@map("sale_items")
+}
+
+model DispenseEvent {
+  id                  String   @id @default(cuid())
+  prescriptionId      String?
+  productId           String
+  batchId             String?
+  quantityDispensed   Int
+  sellingPrice        Decimal  @db.Decimal(12, 2)
+  pharmacistId        String
+  dispensedAt         DateTime @default(now())
+  labelPrinted        Boolean  @default(false)
+  counsellingNotes    String?
+  substitutionConsent Boolean  @default(false)
+  controlledDrugLogId String?
+
+  prescription        Prescription? @relation(fields: [prescriptionId], references: [id])
+  product             Product       @relation(fields: [productId], references: [id])
+  batch               StockBatch?   @relation(fields: [batchId], references: [id])
+  pharmacist          Staff         @relation(fields: [pharmacistId], references: [id])
+  controlledDrugLog   ControlledDrugLog? @relation(fields: [controlledDrugLogId], references: [id])
+  insuranceClaims     InsuranceClaim[]
+
+  @@map("dispense_events")
+}
+
+// ─── Module 04: Procurement ──────────────────────────────────────────────────
+
+model PurchaseOrder {
+  id              String   @id @default(cuid())
+  poNumber        String   @unique
+  supplierId      String
+  branchId        String?
+  status          POStatus @default(DRAFT)
+  totalValue      Decimal  @default(0) @db.Decimal(12, 2)
+  raisedById      String
+  approvedById    String?
+  sentAt          DateTime?
+  expectedDelivery DateTime?
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  supplier        Supplier @relation(fields: [supplierId], references: [id])
+  branch          Branch?  @relation(fields: [branchId], references: [id])
+  raisedBy        Staff    @relation("PORaisedBy", fields: [raisedById], references: [id])
+  approvedBy      Staff?   @relation("POApprovedBy", fields: [approvedById], references: [id])
+  items           PurchaseOrderItem[]
+  grns            GoodsReceivedNote[]
+  invoices        Invoice[]
+
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id              String  @id @default(cuid())
+  purchaseOrderId String
+  productId       String
+  quantity        Int
+  unitPrice       Decimal @db.Decimal(12, 2)
+  totalPrice      Decimal @db.Decimal(12, 2)
+
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  product         Product       @relation(fields: [productId], references: [id])
+
+  @@map("purchase_order_items")
+}
+
+model GoodsReceivedNote {
+  id              String   @id @default(cuid())
+  grnNumber       String   @unique
+  purchaseOrderId String
+  receivedById    String?
+  receivedAt      DateTime @default(now())
+  notes           String?
+
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id])
+  batches         StockBatch[]
+
+  @@map("goods_received_notes")
+}
+
+model SupplierQuote {
+  id          String   @id @default(cuid())
+  supplierId  String
+  productName String
+  unitPrice   Decimal  @db.Decimal(12, 2)
+  leadTimeDays Int
+  validUntil  DateTime
+  createdAt   DateTime @default(now())
+
+  supplier    Supplier @relation(fields: [supplierId], references: [id])
+
+  @@map("supplier_quotes")
+}
+
+// ─── Module 05: Finance & Billing ────────────────────────────────────────────
+
+model Invoice {
+  id            String        @id @default(cuid())
+  invoiceNumber String        @unique
+  poId          String?
+  supplierId    String
+  invoiceDate   DateTime
+  totalAmount   Decimal       @db.Decimal(12, 2)
+  vatAmount     Decimal       @default(0) @db.Decimal(12, 2)
+  status        InvoiceStatus @default(DRAFT)
+  paidAt        DateTime?
+  paymentMethod PaymentMethod?
+  matchNotes    String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  purchaseOrder PurchaseOrder? @relation(fields: [poId], references: [id])
+  supplier      Supplier       @relation(fields: [supplierId], references: [id])
+
+  @@map("invoices")
+}
+
+model Payment {
+  id            String        @id @default(cuid())
+  saleId        String?
+  amount        Decimal       @db.Decimal(12, 2)
+  method        PaymentMethod
+  reference     String?
+  processedAt   DateTime      @default(now())
+
+  sale          Sale?         @relation(fields: [saleId], references: [id])
+
+  @@map("payments")
+}
+
+model InsuranceClaim {
+  id              String      @id @default(cuid())
+  dispenseEventId String?
+  saleId          String?
+  insurerName     String
+  amountClaimed   Decimal     @db.Decimal(12, 2)
+  approvedAmount  Decimal?    @db.Decimal(12, 2)
+  status          ClaimStatus @default(DRAFT)
+  submittedAt     DateTime?
+  settledAt       DateTime?
+  rejectionReason String?
+  claimReference  String?
+
+  dispenseEvent   DispenseEvent? @relation(fields: [dispenseEventId], references: [id])
+  sale            Sale?          @relation(fields: [saleId], references: [id])
+
+  @@map("insurance_claims")
+}
+
+model TillReconciliation {
+  id              String   @id @default(cuid())
+  branchId        String?
+  reconciliationDate DateTime @default(now())
+  expectedCash    Decimal  @db.Decimal(12, 2)
+  actualCash      Decimal  @db.Decimal(12, 2)
+  expectedMobile  Decimal  @db.Decimal(12, 2)
+  actualMobile    Decimal  @db.Decimal(12, 2)
+  variance        Decimal  @db.Decimal(12, 2)
+  reconciledBy    String?
+  notes           String?
+  createdAt       DateTime @default(now())
+
+  @@map("till_reconciliations")
+}
+
+model CreditAccount {
+  id            String   @id @default(cuid())
+  customerName  String
+  customerType  String   @default("CORPORATE")
+  creditLimit   Decimal  @db.Decimal(12, 2)
+  balance       Decimal  @default(0) @db.Decimal(12, 2)
+  paymentTermsDays Int   @default(30)
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  @@map("credit_accounts")
+}
+
+// ─── Module 06: Regulatory & Compliance ──────────────────────────────────────
+
+model ControlledDrugLog {
+  id              String        @id @default(cuid())
+  productId       String?
+  drugName        String
+  scheduleClass   ScheduleClass
+  quantityIn      Int           @default(0)
+  quantityOut     Int           @default(0)
+  runningBalance  Int
+  pharmacistId    String
+  patientName     String?
+  reason          String
+  signedAt        DateTime      @default(now())
+  digitalSignature String?
+
+  pharmacist      Staff         @relation(fields: [pharmacistId], references: [id])
+  dispenseEvents  DispenseEvent[]
+
+  @@map("controlled_drug_logs")
+}
+
+model DrugRecall {
+  id          String       @id @default(cuid())
+  productName String
+  batchNumbers String[]
+  reason      String
+  issuedBy    String       @default("NDA")
+  issuedAt    DateTime     @default(now())
+  status      RecallStatus @default(ACTIVE)
+  resolvedAt  DateTime?
+
+  items       RecallItem[]
+
+  @@map("drug_recalls")
+}
+
+model RecallItem {
+  id          String @id @default(cuid())
+  recallId    String
+  productId   String?
+  batchId     String?
+  quantityAffected Int @default(0)
+  patientsNotified Int @default(0)
+
+  recall      DrugRecall @relation(fields: [recallId], references: [id])
+  product     Product?   @relation(fields: [productId], references: [id])
+  batch       StockBatch? @relation(fields: [batchId], references: [id])
+
+  @@map("recall_items")
+}
+
+model AuditLog {
+  id         String      @id @default(cuid())
+  userId     String?
+  action     AuditAction
+  tableName  String
+  recordId   String?
+  oldValue   Json?
+  newValue   Json?
+  ipAddress  String?
+  createdAt  DateTime    @default(now())
+
+  user       Staff?      @relation(fields: [userId], references: [id])
+
+  @@index([tableName, recordId])
+  @@index([userId, createdAt])
+  @@map("audit_log")
+}
+
+// ─── Module 08: Staff & HR ───────────────────────────────────────────────────
+
+model LeaveRequest {
+  id          String      @id @default(cuid())
+  staffId     String
+  startDate   DateTime
+  endDate     DateTime
+  reason      String?
+  status      LeaveStatus @default(PENDING)
+  approvedBy  String?
+  createdAt   DateTime    @default(now())
+
+  staff       Staff       @relation(fields: [staffId], references: [id])
+
+  @@map("leave_requests")
+}
+
+model Shift {
+  id        String   @id @default(cuid())
+  staffId   String
+  startTime DateTime
+  endTime   DateTime
+  notes     String?
+
+  staff     Staff    @relation(fields: [staffId], references: [id])
+
+  @@map("shifts")
+}
+
+model TrainingRecord {
+  id          String   @id @default(cuid())
+  staffId     String
+  title       String
+  provider    String?
+  hours       Float
+  completedAt DateTime
+  expiryDate  DateTime?
+
+  staff       Staff    @relation(fields: [staffId], references: [id])
+
+  @@map("training_records")
+}
+
+// ─── Module 07: Analytics (materialized via queries) ─────────────────────────
+
+model ScheduledReport {
+  id          String   @id @default(cuid())
+  name        String
+  reportType  String
+  schedule    String   // cron expression
+  recipients  String[]
+  lastRunAt   DateTime?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  @@map("scheduled_reports")
+}

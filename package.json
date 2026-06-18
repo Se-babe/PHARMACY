@@ -1,0 +1,29 @@
+{
+  "name": "pharmacy-management-system",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Complete Pharmacy Management System - 8 modules, 60+ features",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:api": "npm run dev --workspace=@pharmacy/api",
+    "dev:web": "npm run dev --workspace=@pharmacy/web",
+    "dev:mobile": "npm run start --workspace=@pharmacy/mobile",
+    "build": "npm run build --workspaces --if-present",
+    "db:generate": "npm run db:generate --workspace=@pharmacy/api",
+    "db:migrate": "npm run db:migrate --workspace=@pharmacy/api",
+    "db:seed": "npm run db:seed --workspace=@pharmacy/api",
+    "db:studio": "npm run db:studio --workspace=@pharmacy/api",
+    "docker:up": "docker compose up -d",
+    "docker:down": "docker compose down"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
